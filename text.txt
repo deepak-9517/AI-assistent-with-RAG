@@ -1,0 +1,188 @@
+A Zepto Order Taught Me More About Idempotency Than Any System Design Interview The Thought That Came While Ordering on Zepto
+While ordering on Zepto, I started thinking about what actually happens after we click the “Pay Now” button. As users, we usually expect the payment to go through instantly, but behind the scenes, the backend has to deal with many uncertainties such as slow internet, page refreshes, accidental double-clicks, and automatic retries.
+The Moment User Clicks “Pay Now” Let’s say I have groceries worth ₹500 in my cart and I click “Pay Now.” The moment this request reaches the backend, the system generates a unique idempotency key and stores it in the database with a status of IN_PROGRESS. This key acts as a unique identifier for the payment attempt and helps the system remember that a payment process has already started.At this point, the database might contain something like:
+Payment ID: abc123
+Status: IN_PROGRESS
+Amount: ₹500
+Once this record is created, the user is redirected to the payment gateway such as Razorpay or Stripe to complete the transaction.
+What Happens If Something Goes Wrong?
+Now imagine something goes wrong. Maybe the internet becomes slow, the application freezes for a few seconds, or the user gets impatient and clicks the payment button again. Without any protection, the backend would treat this as a completely new payment request and create another transaction. In the worst case, the customer could end up being charged twice for the same order.
+This is where the idempotency key becomes important.How The Existing IN_PROGRESS Key Saves Us
+When the second request reaches the backend, the system first checks whether a payment with the same idempotency key already exists. Since the payment is already marked as IN_PROGRESS, the backend understands that this is not a new payment attempt. Instead of creating another payment, it simply returns the existing payment information.
+
+As a result, no matter how many times the user clicks the button, the backend continues working with the same payment record rather than generating new ones. This ensures that only one payment attempt exists for a single user action.
+
+When The Payment Finally Succeeds
+Eventually, the user completes the payment successfully on the payment gateway. The gateway sends a confirmation back to the backend, and the existing record is updated.
+
+The database now changes from:
+
+Payment ID: abc123
+Status: IN_PROGRESS
+to:
+
+Payment ID: abc123
+Status: SUCCESS
+Notice that the idempotency key is not deleted. The same record is simply updated to reflect the final outcome of the transaction.
+
+Why This Matters
+This simple mechanism protects applications like Zepto, Blinkit, Amazon, Stripe, and Razorpay from one of the most common payment problems: duplicate charges caused by repeated requests.
+
+Without idempotency, every retry could potentially create a new transaction. With idempotency, multiple identical requests are treated as a single operation, ensuring that customers are charged only once.
+
+Key Takeaways
+A unique idempotency key is created when the payment process starts.
+The payment is initially stored with the status IN_PROGRESS.
+Any duplicate requests reuse the existing payment instead of creating a new one.
+The user can click multiple times, but only one payment attempt exists.
+Once payment succeeds, the status changes from IN_PROGRESS to SUCCESS.
+Idempotency ensures one user action results in one business transaction.
+Scenario 2:
+Let’s say I click “Pay Now.”
+
+The backend generates an idempotency key and stores it in the database.
+
+Payment ID: abc123
+Status: IN_PROGRESS
+Amount: ₹500
+Everything is working exactly as expected.
+
+The user is then redirected to Razorpay to complete the payment.
+
+But instead of paying, imagine the user simply closes the payment page and returns to the home page.
+
+Now the database still contains:
+
+Payment ID: abc123
+Status: IN_PROGRESS
+This is where my confusion started.
+
+If the idempotency key already exists and the payment is marked as IN_PROGRESS, then why is the user allowed to click “Pay Now” again?
+
+Shouldn’t the backend see the existing key and block the request completely?
+
+At first glance, it feels like the system is behaving inconsistently.
+
+In Scenario 1, the same key prevents duplicate requests.
+
+But in this scenario, the same key somehow allows the payment page to open again.
+
+How can the same key have two different behaviors?
+
+The Mistake Most Developers Make
+The mistake is assuming that IN_PROGRESS means:
+
+Payment has not been completed.
+
+In reality, IN_PROGRESS means something very different.
+
+t actually means:
+
+“The database does not yet know the final state of this payment.”
+
+This is a very important distinction.
+
+The payment might be:
+
+Successfully completed
+Failed
+Abandoned by the user
+Still being processed
+The database simply doesn’t know yet.
+
+What Actually Happens When User Clicks Pay Again?
+When the user clicks “Pay Now” again, the backend does not blindly create a new payment.
+
+Instead, it finds the existing payment record.
+
+Payment ID: abc123
+Status: IN_PROGRESS
+At this point, the backend asks a very important question:
+
+“What is the actual status of this payment?”
+
+And to answer that question, it contacts the payment gateway.
+
+The logic looks something like this:
+
+User clicks Pay Again
+         |
+         v
+Found abc123 (IN_PROGRESS)
+         |
+         v
+Check Gateway
+         |
+    +----+----+
+    |         |
+SUCCESS    NOT PAID
+    |         |
+    v         v
+Mark      Reopen
+SUCCESS   Payment Page
+Case 1: User Already Paid
+Suppose the user actually completed the payment.
+
+Money has already been deducted from the bank account.
+
+The payment gateway knows the payment succeeded.
+
+When the backend asks:
+
+“What happened to payment abc123?”
+
+The gateway responds:
+
+SUCCESS
+The backend immediately updates its database.
+
+abc123
+IN_PROGRESS → SUCCESS
+Then it informs the user:
+
+Payment already completed.
+
+No new payment page is opened.No duplicate charge occurs.
+
+Case 2: User Never Paid
+Now let’s consider the original scenario.
+
+The user opened Razorpay but never completed the payment.
+
+Maybe they closed the tab.
+
+Maybe they pressed the back button.
+
+Maybe they got distracted and left.
+
+When the backend asks the gateway for the payment status, the response is:
+
+NOT PAID
+Now the backend knows that no money was deducted.
+
+Since there is no successful payment, it is perfectly safe to allow the user to continue.
+
+Instead of creating a brand-new payment, the backend can reopen the existing payment session or create a fresh payment attempt depending on the gateway’s rules.
+
+The user is taken back to the payment page and can finish the transaction.
+
+The Real Source Of Truth
+This is the moment I realized something important.
+
+Many developers think the database is the source of truth.
+
+In payment systems, that’s not always true.
+
+The actual source of truth is often the payment gateway itself.
+
+The database may say:
+
+IN_PROGRESS
+But that doesn’t tell us whether money was deducted.
+
+Only the gateway knows that information with certainty.
+
+That’s why mature payment systems verify the status with Razorpay, Stripe, or PayPal before deciding what to do.
+
+The Key Insight
+The key insight is that an idempotency key is not meant to permanently block a user. Its job is to ensure that the backend treats repeated requests as the same payment attempt instead of creating new ones. What happens next depends on the actual payment status. If the payment already succeeded, the backend marks it as SUCCESS and prevents another charge. If the payment was never completed, the backend can safely reopen the payment flow. In other words, the idempotency key doesn’t decide the outcome — the payment status does. The key simply ensures that one payment attempt remains one payment attempt, no matter how many times the user retries.
